@@ -1,0 +1,124 @@
+name: build-hap
+
+on:
+  workflow_dispatch:
+    inputs:
+      sdk_url:
+        required: false
+        default: 'https://repo.huaweicloud.com/openharmony/os/5.0.0-Release/ohos-sdk-windows_linux-public.tar.gz'
+      hvigor_version:
+        required: false
+        default: '5.2.2'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: cache SDK
+        id: sdk
+        uses: actions/cache@v4
+        with:
+          path: ~/ohos-sdk
+          key: ohos-sdk-5.0.0.71-linux
+
+      - name: fetch SDK
+        if: steps.sdk.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          mkdir -p ~/dl ~/ohos-sdk
+          cd ~/dl
+          echo "downloading ${{ github.event.inputs.sdk_url }}"
+          curl -L --retry 3 --retry-delay 5 -o sdk.tgz "${{ github.event.inputs.sdk_url }}"
+          ls -lh sdk.tgz
+          tar -xzf sdk.tgz
+          ls -R sdk | head -40
+          for z in sdk/linux/*.zip; do
+            echo "unzip $z"
+            unzip -q "$z" -d ~/ohos-sdk
+          done
+          du -sh ~/ohos-sdk
+          ls -l ~/ohos-sdk
+
+      - name: show SDK layout
+        run: |
+          echo "HOME=$HOME"
+          ls -l ~/ohos-sdk
+          for d in ~/ohos-sdk/*; do echo "--- $d"; ls "$d" | head -10; done
+          echo "sdk.dir=$HOME/ohos-sdk" > local.properties
+          cat local.properties
+
+      - name: install hvigor
+        run: |
+          set -e
+          npm config set @ohos:registry https://repo.harmonyos.com/npm/
+          npm config set registry https://registry.npmjs.org/
+          npm config list
+          npm install --no-audit --no-fund
+          ls -l node_modules/@ohos
+
+      - name: build
+        env:
+          DEVECO_SDK_HOME: /home/runner/ohos-sdk
+          JAVA_HOME: ${{ env.JAVA_HOME }}
+        run: |
+          set +e
+          export PATH="$HOME/ohos-sdk/toolchains/ohpm/bin:$HOME/ohos-sdk/toolchains/hdc:$PATH"
+          node ./node_modules/@ohos/hvigor/bin/hvigor.js --version > hvigor-version.log 2>&1
+          cat hvigor-version.log
+          node ./node_modules/@ohos/hvigor/bin/hvigor.js \
+            --mode module \
+            -p product=default \
+            -p module=entry@default \
+            -p buildMode=debug \
+            --no-daemon \
+            assembleHap > build.log 2>&1
+          rc=$?
+          echo "build rc=$rc"
+          echo "=== tail build.log ==="
+          tail -120 build.log
+          echo "=== hap files ==="
+          find . -name '*.hap' -o -name '*.app' | head -20
+          exit $rc
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-logs
+          path: |
+            build.log
+            hvigor-version.log
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hap-debug
+          path: |
+            **/*.hap
+            **/*.app
+          retention-days: 30
+
+      - name: sdk tree
+        if: always()
+        run: |
+          find ~/ohos-sdk -maxdepth 2 > sdk-tree.txt 2>/dev/null || true
+          wc -l sdk-tree.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-tree
+          path: sdk-tree.txt
+          retention-days: 14

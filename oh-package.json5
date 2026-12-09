@@ -1,0 +1,14 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "ohos_demo",
+  "version": "1.0.0",
+  "description": "OpenHarmony 5.0.0 hvigor CI demo",
+  "main": "",
+  "author": "",
+  "license": "Apache-2.0",
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hvigor": "5.2.2",
+    "@ohos/hvigor-ohos-plugin": "5.2.2"
+  }
+}

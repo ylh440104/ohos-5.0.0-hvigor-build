@@ -1,0 +1,7 @@
+node_modules/
+.idea/
+.hvigor/
+build/
+oh_modules/
+local.properties
+*.log
