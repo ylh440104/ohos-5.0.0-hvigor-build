@@ -9,6 +9,7 @@ import { Rng } from './amcl/MathUtil';
 import { parseMap } from './amcl/MapLoader';
 import { ISensorModel } from './amcl/ISensorModel';
 import { Pose2D } from './amcl/Types';
+import { parseScanMessage, parseOdomMessage, isScanMessage, OdomState } from './amcl/RosCodec';
 
 function runFilter(sensor: ISensorModel, cfg: AmclConfig, steps: number, seed: number): number {
   const map = buildDemoMap();
@@ -54,7 +55,47 @@ declare const Buffer: {
   from(input: string, encoding: string): Uint8Array;
 };
 
+function rosTest(): void {
+  const scanJson = '{"op":"publish","topic":"/scan","msg":{"angle_min":-1.0,'
+    + '"angle_increment":1.0,"range_min":0.1,"range_max":10.0,"ranges":[1.0,2.0]}}';
+  if (!isScanMessage(scanJson)) {
+    throw new Error('scan message not recognized');
+  }
+  const scan = parseScanMessage(scanJson);
+  if (scan === null) {
+    throw new Error('scan parse failed');
+  }
+  if (scan.angles.length !== 2 || Math.abs(scan.angles[1]) > 1e-9) {
+    throw new Error('scan angles wrong');
+  }
+  if (scan.ranges[1] !== 2.0 || scan.maxRange !== 10.0) {
+    throw new Error('scan body wrong');
+  }
+  const odom1 = '{"op":"publish","topic":"/odom","msg":{"pose":{"pose":{'
+    + '"position":{"x":1.0,"y":2.0,"z":0.0},'
+    + '"orientation":{"x":0.0,"y":0.0,"z":0.0,"w":1.0}}}}}';
+  const odom2 = '{"op":"publish","topic":"/odom","msg":{"pose":{"pose":{'
+    + '"position":{"x":1.0,"y":3.0,"z":0.0},'
+    + '"orientation":{"x":0.0,"y":0.0,"z":0.70710678,"w":0.70710678}}}}}';
+  const st = new OdomState();
+  if (parseOdomMessage(odom1, st) !== null) {
+    throw new Error('first odom should only initialize state');
+  }
+  const d = parseOdomMessage(odom2, st);
+  if (d === null) {
+    throw new Error('second odom parse failed');
+  }
+  if (Math.abs(d.dx) > 1e-6 || Math.abs(d.dy - 1.0) > 1e-6) {
+    throw new Error('odom delta wrong: ' + d.dx.toFixed(3) + ',' + d.dy.toFixed(3));
+  }
+  if (Math.abs(d.dth - Math.PI * 0.5) > 1e-3) {
+    throw new Error('odom yaw wrong');
+  }
+  console.log('ros codec ok');
+}
+
 mapTest();
+rosTest();
 
 const map = buildDemoMap();
 const field = new DistanceField(map);

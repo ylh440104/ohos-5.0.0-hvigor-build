@@ -1,57 +1,14 @@
 import webSocket from '@ohos.net.webSocket';
 import { BusinessError } from '@ohos.base';
-import { LaserScan } from './Types';
-import { wrapAngle } from './MathUtil';
-
-class Vec3Msg {
-  x: number = 0;
-  y: number = 0;
-  z: number = 0;
-}
-
-class QuatMsg {
-  x: number = 0;
-  y: number = 0;
-  z: number = 0;
-  w: number = 1;
-}
-
-class PoseBody {
-  position: Vec3Msg = new Vec3Msg();
-  orientation: QuatMsg = new QuatMsg();
-}
-
-class PoseCovBody {
-  pose: PoseBody = new PoseBody();
-}
-
-class OdomBody {
-  pose: PoseCovBody = new PoseCovBody();
-}
-
-class ScanBody {
-  angle_min: number = 0;
-  angle_increment: number = 0;
-  range_min: number = 0;
-  range_max: number = 0;
-  ranges: number[] = [];
-}
-
-class RosMessage {
-  op: string = '';
-  topic: string = '';
-  msg: Object = new Object();
-}
+import { LaserScan, OdomDelta } from './Types';
+import { OdomState, parseScanMessage, parseOdomMessage, isScanMessage, isOdomMessage } from './RosCodec';
 
 export class RosBridge {
   onScan: ((scan: LaserScan) => void) | null = null;
   onOdom: ((dx: number, dy: number, dth: number) => void) | null = null;
   onState: ((state: string) => void) | null = null;
   private ws: webSocket.WebSocket | null = null;
-  private lastYaw: number = 0;
-  private lastX: number = 0;
-  private lastY: number = 0;
-  private hasLast: boolean = false;
+  private state: OdomState = new OdomState();
 
   private emit(text: string): void {
     if (this.onState !== null) {
@@ -63,7 +20,7 @@ export class RosBridge {
     this.close();
     const ws: webSocket.WebSocket = webSocket.createWebSocket();
     this.ws = ws;
-    this.hasLast = false;
+    this.state = new OdomState();
     ws.on('open', (err: BusinessError, value: Object) => {
       this.emit('ws open');
       ws.send('{"op":"subscribe","topic":"/scan"}', (e: BusinessError, ok: boolean) => {
@@ -95,62 +52,22 @@ export class RosBridge {
       });
       this.ws = null;
     }
-    this.hasLast = false;
+    this.state = new OdomState();
   }
 
   private handle(text: string): void {
-    if (text.indexOf('/scan') >= 0) {
-      this.handleScan(text);
-    } else if (text.indexOf('/odom') >= 0) {
-      this.handleOdom(text);
-    }
-  }
-
-  private handleScan(text: string): void {
-    const w: RosMessage = JSON.parse(text) as RosMessage;
-    const b: ScanBody = w.msg as ScanBody;
-    const ranges: number[] = b.ranges;
-    if (ranges.length === 0) {
+    if (isScanMessage(text)) {
+      const scan: LaserScan | null = parseScanMessage(text);
+      if (scan !== null && this.onScan !== null) {
+        this.onScan(scan);
+      }
       return;
     }
-    const angles: number[] = [];
-    let a: number = b.angle_min;
-    for (let i: number = 0; i < ranges.length; i++) {
-      angles.push(a);
-      a += b.angle_increment;
-    }
-    const scan: LaserScan = new LaserScan(angles, ranges, b.range_max, b.range_min);
-    if (this.onScan !== null) {
-      this.onScan(scan);
-    }
-  }
-
-  private handleOdom(text: string): void {
-    const w: RosMessage = JSON.parse(text) as RosMessage;
-    const b: OdomBody = w.msg as OdomBody;
-    const p: PoseBody = b.pose.pose;
-    const q: QuatMsg = p.orientation;
-    const yaw: number = Math.atan2(2.0 * (q.w * q.z + q.x * q.y),
-      1.0 - 2.0 * (q.y * q.y + q.z * q.z));
-    if (!this.hasLast) {
-      this.lastX = p.position.x;
-      this.lastY = p.position.y;
-      this.lastYaw = yaw;
-      this.hasLast = true;
-      return;
-    }
-    const wdx: number = p.position.x - this.lastX;
-    const wdy: number = p.position.y - this.lastY;
-    const c: number = Math.cos(-this.lastYaw);
-    const s: number = Math.sin(-this.lastYaw);
-    const dx: number = c * wdx - s * wdy;
-    const dy: number = s * wdx + c * wdy;
-    const dth: number = wrapAngle(yaw - this.lastYaw);
-    this.lastX = p.position.x;
-    this.lastY = p.position.y;
-    this.lastYaw = yaw;
-    if (this.onOdom !== null) {
-      this.onOdom(dx, dy, dth);
+    if (isOdomMessage(text)) {
+      const delta: OdomDelta | null = parseOdomMessage(text, this.state);
+      if (delta !== null && this.onOdom !== null) {
+        this.onOdom(delta.dx, delta.dy, delta.dth);
+      }
     }
   }
 }

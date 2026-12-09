@@ -90,8 +90,10 @@ jobs:
             cp "$f" "/tmp/ts/amcl/$(basename "$f" .ets).ts"
           done
           cp tools/selftest.ts /tmp/ts/selftest.ts
-          npx tsc --outDir /tmp/tsout --module commonjs --target es2020 --moduleResolution node --skipLibCheck /tmp/ts/selftest.ts
+          cp tools/boottest.ts /tmp/ts/boottest.ts
+          npx tsc --outDir /tmp/tsout --module commonjs --target es2020 --moduleResolution node --skipLibCheck /tmp/ts/selftest.ts /tmp/ts/boottest.ts
           node /tmp/tsout/selftest.js
+          node /tmp/tsout/boottest.js
 
       - name: build
         env:
