@@ -1,4 +1,5 @@
 import webSocket from '@ohos.net.webSocket';
+import { BusinessError } from '@ohos.base';
 import { LaserScan } from './Types';
 import { wrapAngle } from './MathUtil';
 
@@ -63,23 +64,25 @@ export class RosBridge {
     const ws: webSocket.WebSocket = webSocket.createWebSocket();
     this.ws = ws;
     this.hasLast = false;
-    ws.on('open', (err: Object, value: Object) => {
+    ws.on('open', (err: BusinessError, value: Object) => {
       this.emit('ws open');
-      ws.send('{"op":"subscribe","topic":"/scan"}', (e: Object, ok: Object) => {
+      ws.send('{"op":"subscribe","topic":"/scan"}', (e: BusinessError, ok: boolean) => {
       });
-      ws.send('{"op":"subscribe","topic":"/odom"}', (e: Object, ok: Object) => {
+      ws.send('{"op":"subscribe","topic":"/odom"}', (e: BusinessError, ok: boolean) => {
       });
     });
-    ws.on('message', (err: Object, value: string) => {
-      this.handle(value);
+    ws.on('message', (err: BusinessError, value: string | ArrayBuffer) => {
+      if (typeof value === 'string') {
+        this.handle(value);
+      }
     });
-    ws.on('close', (err: Object, value: Object) => {
+    ws.on('close', (err: BusinessError, value: Object) => {
       this.emit('ws closed');
     });
-    ws.on('error', (err: Object) => {
+    ws.on('error', (err: BusinessError) => {
       this.emit('ws error');
     });
-    ws.connect(url, (err: Object, ok: boolean) => {
+    ws.connect(url, (err: BusinessError, ok: boolean) => {
       if (err) {
         this.emit('connect failed');
       }
@@ -88,7 +91,7 @@ export class RosBridge {
 
   close(): void {
     if (this.ws !== null) {
-      this.ws.close((err: Object, ok: boolean) => {
+      this.ws.close((err: BusinessError, ok: boolean) => {
       });
       this.ws = null;
     }
