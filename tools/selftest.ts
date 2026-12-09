@@ -38,6 +38,8 @@ function mapTest(): void {
   const pgm = 'P2\n4 3\n255\n0 254 254 254 205 254 254 254 0\n';
   const yaml = 'resolution: 0.1\norigin: [-2.0, -1.0, 0.0]\nnegate: 0\n';
   const map = parseMap(new Uint8Array(Buffer.from(pgm, 'ascii')), yaml);
+  console.log('map ' + map.width + 'x' + map.height + ' c0=' + map.cells[0]
+    + ' c4=' + map.cells[4] + ' c5=' + map.cells[5] + ' c11=' + map.cells[11]);
   if (map.width !== 4 || map.height !== 3) {
     throw new Error('map size wrong');
   }
