@@ -1,12 +1,12 @@
 import { AppState } from '../amcl/AppState';
-import { Pose2D } from '../amcl/Types';
+import { Pose2D, LaserScan, OdomDelta } from '../amcl/Types';
 import { SimStep } from '../amcl/Simulator';
 import { Particle } from '../amcl/Amcl';
 
 @Entry
 @Component
 struct Index {
-  private app: AppState = new AppState();
+  private app: AppState = new AppState(null, '');
   private bgSettings: RenderingContextSettings = new RenderingContextSettings(true);
   private fgSettings: RenderingContextSettings = new RenderingContextSettings(true);
   private bgCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.bgSettings);
@@ -17,19 +17,81 @@ struct Index {
   private fgReady: boolean = false;
   private lastEst: Pose2D = new Pose2D(0, 0, 0);
   private lastTruth: Pose2D = new Pose2D(0, 0, 0);
+  private rosMode: boolean = false;
+  private pendingDx: number = 0;
+  private pendingDy: number = 0;
+  private pendingDth: number = 0;
 
   @State status: string = 'ready';
+  @State rosState: string = 'ros idle';
   @State buttonLabel: string = 'Start';
+  @State url: string = 'ws://192.168.1.10:9090';
+  @State beamOn: boolean = false;
+  @State mapInfo: string = '';
 
   aboutToAppear(): void {
+    let pgm: Uint8Array | null = null;
+    let yaml: string = '';
+    try {
+      const rm = getContext(this).resourceManager;
+      pgm = rm.getRawFileContentSync('map.pgm');
+      const yb: Uint8Array = rm.getRawFileContentSync('map.yaml');
+      yaml = this.bytesToStr(yb);
+    } catch (e) {
+      pgm = null;
+      yaml = '';
+    }
+    this.app = new AppState(pgm, yaml);
+    this.mapInfo = this.app.mapName + ' ' + this.app.map.width + 'x' + this.app.map.height;
+    this.wireRos();
     this.app.resetLocal();
     this.lastEst = this.app.amcl.estimate();
     this.lastTruth = this.app.sim.truePose;
     this.updateStatus(0);
+    this.drawMap();
   }
 
   aboutToDisappear(): void {
     this.stopTimer();
+    this.app.ros.close();
+  }
+
+  private bytesToStr(b: Uint8Array): string {
+    let s: string = '';
+    for (let i: number = 0; i < b.length; i++) {
+      s += String.fromCharCode(b[i]);
+    }
+    return s;
+  }
+
+  private wireRos(): void {
+    this.app.ros.onState = (s: string) => {
+      this.rosState = s;
+    };
+    this.app.ros.onOdom = (dx: number, dy: number, dth: number) => {
+      this.pendingDx += dx;
+      this.pendingDy += dy;
+      this.pendingDth += dth;
+    };
+    this.app.ros.onScan = (scan: LaserScan) => {
+      this.onRosScan(scan);
+    };
+  }
+
+  private onRosScan(scan: LaserScan): void {
+    if (!this.rosMode) {
+      return;
+    }
+    if (this.pendingDx !== 0 || this.pendingDy !== 0 || this.pendingDth !== 0) {
+      this.app.amcl.predict(new OdomDelta(this.pendingDx, this.pendingDy, this.pendingDth));
+      this.pendingDx = 0;
+      this.pendingDy = 0;
+      this.pendingDth = 0;
+    }
+    const neff: number = this.app.amcl.update(scan);
+    this.lastEst = this.app.amcl.estimate();
+    this.updateStatus(neff);
+    this.drawForeground();
   }
 
   private stopTimer(): void {
@@ -48,9 +110,10 @@ struct Index {
     const dy: number = est.y - t.y;
     const err: number = Math.sqrt(dx * dx + dy * dy);
     const spread: number = this.app.amcl.spread();
-    this.status = 'err ' + err.toFixed(2) + ' m  neff ' + neff.toFixed(0)
-      + '  spread ' + spread.toFixed(2) + '  pose ' + est.x.toFixed(1) + ','
-      + est.y.toFixed(1);
+    this.status = 'err ' + err.toFixed(2) + '  neff ' + neff.toFixed(0)
+      + '  n ' + this.app.amcl.particleCount()
+      + '  spread ' + spread.toFixed(2)
+      + '  (' + est.x.toFixed(1) + ',' + est.y.toFixed(1) + ')';
   }
 
   private loop(): void {
@@ -64,6 +127,9 @@ struct Index {
   }
 
   private toggle(): void {
+    if (this.rosMode) {
+      return;
+    }
     if (this.running) {
       this.stopTimer();
       return;
@@ -73,6 +139,26 @@ struct Index {
     this.timer = setInterval(() => {
       this.loop();
     }, 100);
+  }
+
+  private toggleRos(): void {
+    if (this.rosMode) {
+      this.app.ros.close();
+      this.rosMode = false;
+      this.rosState = 'ros idle';
+      return;
+    }
+    this.stopTimer();
+    this.rosMode = true;
+    this.app.ros.connect(this.url);
+  }
+
+  private toggleBeam(): void {
+    this.stopTimer();
+    this.beamOn = !this.beamOn;
+    this.app.setBeamModel(this.beamOn);
+    this.drawForeground();
+    this.updateStatus(0);
   }
 
   private global(): void {
@@ -102,10 +188,14 @@ struct Index {
     const h: number = this.app.map.height;
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#2b2b2b';
     for (let y: number = 0; y < h; y++) {
       for (let x: number = 0; x < w; x++) {
-        if (this.app.map.cells[y * w + x] >= 50) {
+        const v: number = this.app.map.cells[y * w + x];
+        if (v >= 50) {
+          ctx.fillStyle = '#2b2b2b';
+          ctx.fillRect(x, y, 1, 1);
+        } else if (v < 0) {
+          ctx.fillStyle = '#bdbdbd';
           ctx.fillRect(x, y, 1, 1);
         }
       }
@@ -145,27 +235,32 @@ struct Index {
     ctx.lineTo(ex + Math.cos(est.th) * 10, ey + Math.sin(est.th) * 10);
     ctx.stroke();
 
-    const t: Pose2D = this.lastTruth;
-    const tx: number = this.toPx(t.x);
-    const ty: number = this.toPx(t.y);
-    ctx.strokeStyle = '#2e7d32';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(tx, ty, 4, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(tx, ty);
-    ctx.lineTo(tx + Math.cos(t.th) * 9, ty + Math.sin(t.th) * 9);
-    ctx.stroke();
+    if (!this.rosMode) {
+      const t: Pose2D = this.lastTruth;
+      const tx: number = this.toPx(t.x);
+      const ty: number = this.toPx(t.y);
+      ctx.strokeStyle = '#2e7d32';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(tx + Math.cos(t.th) * 9, ty + Math.sin(t.th) * 9);
+      ctx.stroke();
+    }
   }
 
   build() {
-    Column({ space: 8 }) {
+    Column({ space: 6 }) {
       Text(this.status)
-        .fontSize(13)
+        .fontSize(12)
         .width('100%')
-        .textAlign(TextAlign.Start)
         .fontColor('#1f1f1f')
+      Text('map ' + this.mapInfo + '   ' + this.rosState)
+        .fontSize(11)
+        .width('100%')
+        .fontColor('#5f6368')
 
       Stack() {
         Canvas(this.bgCtx)
@@ -187,26 +282,49 @@ struct Index {
       .width(320)
       .height(320)
 
-      Row({ space: 10 }) {
+      Row({ space: 8 }) {
         Button(this.buttonLabel)
+          .fontSize(12)
           .onClick(() => {
             this.toggle();
           })
         Button('Global')
+          .fontSize(12)
           .onClick(() => {
             this.global();
           })
         Button('Reset')
+          .fontSize(12)
           .onClick(() => {
             this.reset();
+          })
+        Button(this.beamOn ? 'Beam' : 'Field')
+          .fontSize(12)
+          .onClick(() => {
+            this.toggleBeam();
           })
       }
       .width('100%')
       .justifyContent(FlexAlign.Center)
+
+      Row({ space: 8 }) {
+        TextInput({ text: this.url, placeholder: 'ws://host:9090' })
+          .fontSize(12)
+          .layoutWeight(1)
+          .onChange((v: string) => {
+            this.url = v;
+          })
+        Button(this.rosMode ? 'Disconnect' : 'Connect')
+          .fontSize(12)
+          .onClick(() => {
+            this.toggleRos();
+          })
+      }
+      .width('100%')
     }
     .width('100%')
     .height('100%')
-    .padding(12)
+    .padding(10)
     .alignItems(HorizontalAlign.Center)
     .justifyContent(FlexAlign.Start)
     .backgroundColor('#f2f3f5')

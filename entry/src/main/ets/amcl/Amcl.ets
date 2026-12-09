@@ -1,7 +1,7 @@
 import { OccupancyMap } from './OccupancyMap';
-import { DistanceField } from './DistanceField';
-import { SensorModel } from './SensorModel';
+import { ISensorModel } from './ISensorModel';
 import { MotionModel } from './MotionModel';
+import { KldSampler } from './KldSampler';
 import { LaserScan, OdomDelta, Pose2D } from './Types';
 import { Rng, wrapAngle } from './MathUtil';
 
@@ -20,46 +20,54 @@ export class Particle {
 }
 
 export class AmclConfig {
-  numParticles: number;
-  alphaSlow: number;
-  alphaFast: number;
-  roughening: number;
-
-  constructor(numParticles: number) {
-    this.numParticles = numParticles;
-    this.alphaSlow = 0.001;
-    this.alphaFast = 0.1;
-    this.roughening = 0.02;
-  }
+  minParticles: number = 200;
+  maxParticles: number = 2000;
+  kldEnabled: boolean = true;
+  kldEpsilon: number = 0.05;
+  kldZ: number = 2.326;
+  kldBinSize: number = 0.5;
+  recoveryEnabled: boolean = true;
+  recoveryFactor: number = 0.5;
+  alphaSlow: number = 0.001;
+  alphaFast: number = 0.1;
+  roughening: number = 0.02;
 }
 
 export class Amcl {
   particles: Particle[];
   private map: OccupancyMap;
-  private sensor: SensorModel;
+  private sensor: ISensorModel;
   private motion: MotionModel;
   private rng: Rng;
   private cfg: AmclConfig;
+  private kld: KldSampler;
   private freeCells: number[];
   private wSlow: number;
   private wFast: number;
   private neff: number;
+  private lastResampled: number;
 
-  constructor(map: OccupancyMap, field: DistanceField, sensor: SensorModel,
-    motion: MotionModel, rng: Rng, cfg: AmclConfig) {
+  constructor(map: OccupancyMap, sensor: ISensorModel, motion: MotionModel,
+    rng: Rng, cfg: AmclConfig) {
     this.map = map;
     this.sensor = sensor;
     this.motion = motion;
     this.rng = rng;
     this.cfg = cfg;
+    this.kld = new KldSampler(cfg.kldBinSize);
     this.freeCells = map.freeCellList();
     this.wSlow = 0;
     this.wFast = 0;
     this.neff = 0;
+    this.lastResampled = cfg.minParticles;
     this.particles = [];
-    for (let i: number = 0; i < cfg.numParticles; i++) {
-      this.particles.push(new Particle(0, 0, 0, 1.0 / cfg.numParticles));
+    for (let i: number = 0; i < cfg.minParticles; i++) {
+      this.particles.push(new Particle(0, 0, 0, 1.0 / cfg.minParticles));
     }
+  }
+
+  particleCount(): number {
+    return this.particles.length;
   }
 
   initializeAt(pose: Pose2D, sx: number, sy: number, sth: number): void {
@@ -77,22 +85,29 @@ export class Amcl {
 
   initializeGlobal(): void {
     const n: number = this.particles.length;
-    const total: number = this.freeCells.length;
-    if (total === 0) {
-      return;
-    }
     for (let i: number = 0; i < n; i++) {
-      const idx: number = this.freeCells[Math.floor(this.rng.next() * total)];
-      const mx: number = idx % this.map.width;
-      const my: number = Math.floor(idx / this.map.width);
       const p: Particle = this.particles[i];
-      p.x = this.map.worldX(mx);
-      p.y = this.map.worldY(my);
-      p.th = wrapAngle(this.rng.next() * 2.0 * Math.PI - Math.PI);
+      this.sampleFree(p);
       p.w = 1.0 / n;
     }
     this.wSlow = 0;
     this.wFast = 0;
+  }
+
+  private sampleFree(p: Particle): void {
+    const total: number = this.freeCells.length;
+    if (total === 0) {
+      p.x = 0;
+      p.y = 0;
+      p.th = 0;
+      return;
+    }
+    const idx: number = this.freeCells[Math.floor(this.rng.next() * total)];
+    const mx: number = idx % this.map.width;
+    const my: number = Math.floor(idx / this.map.width);
+    p.x = this.map.worldX(mx);
+    p.y = this.map.worldY(my);
+    p.th = wrapAngle(this.rng.next() * 2.0 * Math.PI - Math.PI);
   }
 
   predict(delta: OdomDelta): void {
@@ -129,11 +144,10 @@ export class Amcl {
       for (let i: number = 0; i < n; i++) {
         this.particles[i].w = 1.0 / n;
       }
-      sum = 1;
+      sum = n;
     }
 
     const wAvg: number = sum / n;
-
     let sumSq: number = 0;
     for (let i: number = 0; i < n; i++) {
       const w: number = this.particles[i].w / sum;
@@ -151,10 +165,28 @@ export class Amcl {
     }
 
     if (this.wFast < this.wSlow) {
+      const ratio: number = this.wSlow > 0 ? 1.0 - this.wFast / this.wSlow : 0;
       this.resample();
+      if (this.cfg.recoveryEnabled && ratio > 0) {
+        this.injectRandom(ratio);
+      }
       this.wFast = wAvg;
     }
     return this.neff;
+  }
+
+  private injectRandom(ratio: number): void {
+    const n: number = this.particles.length;
+    let frac: number = ratio * this.cfg.recoveryFactor;
+    if (frac > 0.5) {
+      frac = 0.5;
+    }
+    const count: number = Math.floor(n * frac);
+    for (let i: number = 0; i < count; i++) {
+      const idx: number = Math.floor(this.rng.next() * n);
+      this.sampleFree(this.particles[idx]);
+      this.particles[idx].w = 1.0 / n;
+    }
   }
 
   private resample(): void {
@@ -164,20 +196,51 @@ export class Amcl {
     let r: number = this.rng.next() * step;
     let c: number = this.particles[0].w;
     let i: number = 0;
-    for (let m: number = 0; m < n; m++) {
+    this.kld.reset();
+
+    const maxN: number = this.cfg.maxParticles;
+    const minN: number = this.cfg.minParticles;
+
+    for (let m: number = 0; m < maxN; m++) {
+      if (m > 0 && out.length >= minN) {
+        const required: number = this.cfg.kldEnabled ?
+          this.kld.requiredSamples(this.cfg.kldEpsilon, this.cfg.kldZ) : 0;
+        if (!this.cfg.kldEnabled || (required > 0 && out.length >= required)) {
+          break;
+        }
+      }
       const u: number = r + m * step;
       while (u > c && i < n - 1) {
         i++;
         c += this.particles[i].w;
       }
       const src: Particle = this.particles[i];
-      const np: Particle = new Particle(src.x, src.y, src.th, step);
+      const np: Particle = new Particle(src.x, src.y, src.th, 1.0 / n);
       np.x += this.rng.nextGauss() * this.cfg.roughening;
       np.y += this.rng.nextGauss() * this.cfg.roughening;
       np.th = wrapAngle(np.th + this.rng.nextGauss() * this.cfg.roughening);
       out.push(np);
+      this.kld.add(np.x, np.y);
+    }
+
+    while (out.length < minN) {
+      const src: Particle = out[Math.floor(this.rng.next() * out.length)];
+      out.push(new Particle(src.x + this.rng.nextGauss() * this.cfg.roughening,
+        src.y + this.rng.nextGauss() * this.cfg.roughening,
+        wrapAngle(src.th + this.rng.nextGauss() * this.cfg.roughening),
+        1.0 / out.length));
+    }
+
+    const w: number = 1.0 / out.length;
+    for (let k: number = 0; k < out.length; k++) {
+      out[k].w = w;
     }
     this.particles = out;
+    this.lastResampled = out.length;
+  }
+
+  resampledCount(): number {
+    return this.lastResampled;
   }
 
   estimate(): Pose2D {

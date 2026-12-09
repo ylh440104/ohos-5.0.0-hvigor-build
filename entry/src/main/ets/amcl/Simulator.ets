@@ -35,7 +35,8 @@ export class Simulator {
     this.rng = rng;
     this.cx = map.ox + map.width * map.res * 0.5;
     this.cy = map.oy + map.height * map.res * 0.5;
-    this.radius = 4.2;
+    const half: number = Math.min(map.width, map.height) * map.res * 0.5;
+    this.radius = Math.min(4.2, half * 0.6);
     this.arc = 0.0;
     this.speed = 0.7;
     this.maxRange = 8.0;

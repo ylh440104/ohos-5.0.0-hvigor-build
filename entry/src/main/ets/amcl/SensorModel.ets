@@ -1,8 +1,9 @@
 import { OccupancyMap } from './OccupancyMap';
 import { DistanceField } from './DistanceField';
 import { LaserScan, Pose2D } from './Types';
+import { ISensorModel } from './ISensorModel';
 
-export class SensorModel {
+export class SensorModel implements ISensorModel {
   private map: OccupancyMap;
   private field: DistanceField;
   private sigma: number;
