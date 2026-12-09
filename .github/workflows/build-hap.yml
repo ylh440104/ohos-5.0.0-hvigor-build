@@ -31,7 +31,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/ohos-sdk
-          key: ohos-sdk-5.0.0.71-linux
+          key: ohos-sdk-5.0.0.71-linux-v2
 
       - name: fetch SDK
         if: steps.sdk.outputs.cache-hit != 'true'
@@ -55,6 +55,10 @@ jobs:
             esac
             echo "unzip $z"
             unzip -q -o "$z" -d ~/ohos-sdk
+          done
+          mkdir -p ~/ohos-sdk/12
+          for d in ets js native toolchains previewer; do
+            if [ -d ~/ohos-sdk/$d ]; then mv ~/ohos-sdk/$d ~/ohos-sdk/12/; fi
           done
           rm -f sdk.tgz
           du -sh ~/ohos-sdk
