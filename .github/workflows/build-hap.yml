@@ -71,7 +71,6 @@ jobs:
       - name: build
         env:
           DEVECO_SDK_HOME: /home/runner/ohos-sdk
-          JAVA_HOME: ${{ env.JAVA_HOME }}
         run: |
           set +e
           export PATH="$HOME/ohos-sdk/toolchains/ohpm/bin:$HOME/ohos-sdk/toolchains/hdc:$PATH"
