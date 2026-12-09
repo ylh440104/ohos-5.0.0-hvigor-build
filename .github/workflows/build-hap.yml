@@ -39,17 +39,27 @@ jobs:
           set -e
           mkdir -p ~/dl ~/ohos-sdk
           cd ~/dl
+          df -h /
           echo "downloading ${{ github.event.inputs.sdk_url }}"
           curl -L --retry 3 --retry-delay 5 -o sdk.tgz "${{ github.event.inputs.sdk_url }}"
           ls -lh sdk.tgz
+          echo "=== tar top level ==="
+          tar -tzf sdk.tgz | head -20
           tar -xzf sdk.tgz
-          ls -R sdk | head -40
-          for z in sdk/linux/*.zip; do
+          echo "=== extracted top ==="
+          ls -l
+          find . -maxdepth 3 -name '*.zip' | head -20
+          for z in $(find . -name '*.zip'); do
+            case "$z" in
+              *windows*|*win_*) echo "skip $z"; continue ;;
+            esac
             echo "unzip $z"
-            unzip -q "$z" -d ~/ohos-sdk
+            unzip -q -o "$z" -d ~/ohos-sdk
           done
+          rm -f sdk.tgz
           du -sh ~/ohos-sdk
           ls -l ~/ohos-sdk
+          df -h /
 
       - name: show SDK layout
         run: |
