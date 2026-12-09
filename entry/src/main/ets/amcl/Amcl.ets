@@ -131,6 +131,9 @@ export class Amcl {
       }
       sum = 1;
     }
+
+    const wAvg: number = sum / n;
+
     let sumSq: number = 0;
     for (let i: number = 0; i < n; i++) {
       const w: number = this.particles[i].w / sum;
@@ -139,7 +142,6 @@ export class Amcl {
     }
     this.neff = sumSq > 0 ? 1.0 / sumSq : 0;
 
-    const wAvg: number = 1.0 / n;
     if (this.wSlow === 0) {
       this.wSlow = wAvg;
       this.wFast = wAvg;

@@ -82,6 +82,17 @@ jobs:
           npm install --no-audit --no-fund
           ls -l node_modules/@ohos
 
+      - name: algorithm selftest
+        run: |
+          set -e
+          mkdir -p /tmp/ts/amcl
+          for f in entry/src/main/ets/amcl/*.ets; do
+            cp "$f" "/tmp/ts/amcl/$(basename "$f" .ets).ts"
+          done
+          cp tools/selftest.ts /tmp/ts/selftest.ts
+          npx tsc --outDir /tmp/tsout --module commonjs --target es2020 --moduleResolution node --skipLibCheck /tmp/ts/selftest.ts
+          node /tmp/tsout/selftest.js
+
       - name: build
         env:
           DEVECO_SDK_HOME: /home/runner/ohos-sdk
