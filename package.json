@@ -1,0 +1,10 @@
+{
+  "name": "ohos-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "hvigor toolchain for OpenHarmony 5.0.0 project",
+  "devDependencies": {
+    "@ohos/hvigor": "5.2.2",
+    "@ohos/hvigor-ohos-plugin": "5.2.2"
+  }
+}
